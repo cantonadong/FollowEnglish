@@ -2,7 +2,7 @@
 
 use crate::store::{app_dir, data_dir, fnv, path_key};
 use crate::subs::{build_sentences, parse_whisper_words, to_srt, Sentence};
-use std::io::Read;
+use std::io::{BufRead, BufReader, Read};
 use std::os::windows::process::CommandExt;
 use std::path::{Path, PathBuf};
 use std::process::{Child, Command, Stdio};
@@ -47,7 +47,8 @@ fn command(name: &str) -> Result<Command, String> {
 }
 
 /// Runs a child to completion, returning a stderr tail on failure.
-fn run(mut child: Child, slot: Option<&Mutex<Option<Child>>>) -> Result<(), String> {
+fn run(mut child: Child, cancel: Option<&Cancel>) -> Result<(), String> {
+    crate::win::kill_with_us(&child);
     let mut err = child.stderr.take();
     let reader = std::thread::spawn(move || {
         let mut buf = Vec::new();
@@ -65,9 +66,14 @@ fn run(mut child: Child, slot: Option<&Mutex<Option<Child>>>) -> Result<(), Stri
         }
         String::from_utf8_lossy(&buf).into_owned()
     });
-    let status = match slot {
-        Some(s) => {
+    let status = match cancel {
+        Some(cancel) => {
+            let s = &cancel.child;
             *s.lock().unwrap() = Some(child);
+            // A cancel that arrived before the child was registered.
+            if cancel.flag.load(Ordering::SeqCst) {
+                cancel.cancel();
+            }
             // Poll so cancel() can kill it while we wait.
             loop {
                 let mut g = s.lock().unwrap();
@@ -92,6 +98,48 @@ fn run(mut child: Child, slot: Option<&Mutex<Option<Child>>>) -> Result<(), Stri
     } else {
         Err(format!("ffmpeg 退出码 {:?}\n{}", status.code(), tail.trim()))
     }
+}
+
+pub fn probe(video: &Path) -> Result<serde_json::Value, String> {
+    let out = command("ffprobe")?
+        .args(["-v", "error", "-show_entries"])
+        .arg("format=format_name,duration:stream=index,codec_type,codec_name,pix_fmt:stream_disposition=attached_pic")
+        .args(["-of", "json"])
+        .arg(video)
+        .output()
+        .map_err(|e| format!("ffprobe 运行失败：{e}"))?;
+    if !out.status.success() {
+        return Err(format!("无法读取视频：{}", String::from_utf8_lossy(&out.stderr).trim()));
+    }
+    serde_json::from_slice(&out.stdout).map_err(|e| format!("ffprobe 输出无效：{e}"))
+}
+
+/// Runs ffmpeg with `args` applied to `input`, reporting 0-100 percent.
+pub fn convert(input: &Path, args: &[String], output: &Path, duration: f64, progress: impl Fn(u32) + Send) -> Result<(), String> {
+    let mut child = command("ffmpeg")?
+        .args(["-y", "-i"])
+        .arg(input)
+        .args(args)
+        .args(["-progress", "pipe:1", "-nostats"])
+        .arg(output)
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .map_err(|e| format!("ffmpeg 运行失败：{e}"))?;
+    let stdout = child.stdout.take();
+    std::thread::scope(|scope| {
+        scope.spawn(move || {
+            // Drain the pipe even when the duration is unknown, or ffmpeg would block.
+            for line in stdout.into_iter().flat_map(|out| BufReader::new(out).lines()).map_while(Result::ok) {
+                // Despite its name, out_time_ms is in microseconds.
+                let time = line.strip_prefix("out_time_ms=").and_then(|t| t.parse::<f64>().ok());
+                if let Some(time) = time.filter(|t| *t >= 0.0 && duration > 0.0) {
+                    progress((time / 1e6 / duration * 100.0).round().min(100.0) as u32);
+                }
+            }
+        });
+        run(child, None)
+    })
 }
 
 /// Extracts the preferred (English first) embedded text subtitle track.
@@ -198,7 +246,7 @@ pub fn recognize(video: &Path, cancel: &Cancel) -> Result<(PathBuf, Vec<Sentence
         .stderr(Stdio::piped())
         .spawn()
         .map_err(|e| format!("ffmpeg 运行失败：{e}"))?;
-    let result = run(child, Some(&cancel.child));
+    let result = run(child, Some(cancel));
     cancel.cancelled().inspect_err(|_| {
         let _ = std::fs::remove_file(&dest);
     })?;

@@ -3,7 +3,7 @@
 
 A Windows app for English listening practice (intensive listening / shadowing). Open a video, use existing subtitles or recognize English speech locally, and navigate/replay sentence-by-sentence from the keyboard.
 
-The root `FollowEnglish.exe` opens the local browser player. The server uses a Rust command-line tool for subtitle processing. Audio-only playback reads directly from the video source.
+`FollowEnglish.exe` is one small Rust program: a tray icon plus a local web server (`http://localhost:4000`, this computer only) that opens the player in your browser. Node.js is not needed to run it. Start it with `--no-browser` to skip opening the page; set `PORT` to use another port.
 
 ## Features
 
@@ -15,11 +15,11 @@ The root `FollowEnglish.exe` opens the local browser player. The server uses a R
 - Edit subtitle sentences in the list (Enter or ✓ to save); edits are kept per subtitle file
 - Keyboard: `←`/`→` previous/next sentence, `Space` play/pause, `Q` replay sentence, `R` single-sentence repeat, `X`/`C`/`Z` slower/faster/1.0x, `↑`/`↓` volume, `M` subtitles on/off, `-`/`=` subtitle size
 - Single-sentence repeat with an optional 1–9 second gap, click-to-copy sentences, remember last sentence per video, resizable subtitle panel
-- Single instance; per-video state stored next to the app in `data/`
+- Single instance; per-video state stored next to the app in `data/` (converted videos too; an existing `backend/processed/` cache from older versions keeps being used)
 
 ## Requirements
 
-- Windows 10/11 x64, Node.js for the local browser server
+- Windows 10/11 x64 and a modern browser
 - [ffmpeg](https://ffmpeg.org/) full build (with `ffprobe` and the `whisper` filter, e.g. the gyan.dev full build) on `PATH`
 - For speech recognition: `models/ggml-base.en.bin` (download from [huggingface.co/ggerganov/whisper.cpp](https://huggingface.co/ggerganov/whisper.cpp/resolve/main/ggml-base.en.bin))
 
@@ -27,10 +27,7 @@ Key files in the browser build:
 
 ```
 FollowEnglish.exe
-backend/dist/server.js
-backend/node_modules/
 frontend/dist/
-target/release/FollowEnglish-subtitles.exe
 models/ggml-base.en.bin
 ```
 
@@ -38,15 +35,16 @@ models/ggml-base.en.bin
 
 The project builds with the GNU toolchain and [llvm-mingw](https://github.com/mstorsjo/llvm-mingw), so the MSVC build tools are not needed:
 
+- Node.js is needed only to build the frontend
+- `build.rs` compiles the icon and version info with llvm-mingw's `windres`
 - `rust-toolchain.toml` selects `stable-x86_64-pc-windows-gnu`
 - `.cargo/config.toml` links with `x86_64-w64-mingw32-clang` (llvm-mingw on `PATH`)
 - llvm-mingw has no `libgcc_eh.a` / `libgcc.a`. Copy `x86_64-w64-mingw32/lib/libunwind.a` to `libgcc_eh.a`, and `lib/clang/<ver>/lib/windows/libclang_rt.builtins-x86_64.a` to `x86_64-w64-mingw32/lib/libgcc.a`
 
 ```
 npm --prefix frontend ci
-npm --prefix backend ci
-build.bat               # build browser app, launcher, and subtitle tool
-cargo build --release   # build only the subtitle tool
+build.bat               # build the frontend and FollowEnglish.exe
+cargo test --release    # unit tests
 ```
 
 ## Documentation

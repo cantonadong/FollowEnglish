@@ -1,5 +1,23 @@
 # 开发日志
 
+## v1.3.0：去掉 Node 与 Go，合并为单个 Rust 程序（2026-12-24）
+
+- **需求**：降低内存/CPU 占用；用户选择“保留浏览器界面，去掉 Node”。界面和播放逻辑（`frontend/`）没有改动
+- **架构**：`FollowEnglish.exe` = 托盘（`src/tray.rs`）+ 本地 HTTP 服务（`src/server.rs`，标准库实现，无框架）+ 任务与缓存（`src/jobs.rs`）+ 原字幕引擎（改为进程内调用）。删除 `backend/`、`launcher/`、`start.bat`、`FollowEnglish-subtitles.exe`
+- **兼容**：
+  - 任务 ID 仍是 `sha256(JSON.stringify([小写路径, 大小, mtimeMs]))`，与 Node 逐字节一致（单元测试用例由 Node 生成），已有转码缓存和浏览器里记住的播放位置继续有效
+  - 存在 `backend/processed` 时继续使用它，全新安装用 `data/processed`。**`backend/uploads`、`backend/processed` 是用户视频，不要删除、不要上传**
+  - 前端早已不使用的 `POST /api/upload` 没有移植；旧上传任务的播放和字幕编辑仍可用
+- **改进**：
+  - 同时监听 `127.0.0.1` 和 `::1`：浏览器访问 localhost 先试 IPv6，被拒绝后才回落，会拖慢新建连接
+  - 校验 Host（防 DNS 重绑定），写接口必须是 JSON；端口被占用时弹窗提示，而不是打开一个坏页面
+  - 字幕与状态文件先写临时文件再替换；保存失败会报错；识别过程中重新打开同一视频不再互相覆盖
+  - 页面关闭导致选择窗口被强制结束时，恢复浏览器窗口的可用状态
+- **对照测试**：新旧两套程序打开同一批视频（直接播放/重封装/转码/webm/损坏/不支持），比较 74 项接口响应，只有 JSON 字段顺序、`2`/`2.0` 写法和 416 响应的 Content-Type 不同
+- **实测**（同一流程跑完后）：私有内存 Node 63.4MB → 1.8MB（旧版另有 Go 托盘进程）；空闲 8 秒 CPU 0ms
+- **注意**：
+  - whisper 断句修正时曾按字节切片，遇到 `enable 中文` 会 panic；已改为安全切片并去掉 `panic = "abort"`，单个请求出错不会带崩整个程序
+  - ffmpeg 和选择窗口子进程绑定到 Job Object，程序被强杀也不会留下孤儿进程
 ## v2.0：Rust + Slint 原生重写（2026-11-23）
 
 目标：精简目录、以最小内存/CPU 实现与 v1.x 相同的功能。旧版 Web 实现（React 前端 + Node 后端 + Go 托盘启动器）已从工作区删除，完整代码（含重写前未提交的改动）保存在 git 分支 `legacy-web`。

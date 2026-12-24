@@ -107,8 +107,7 @@ fn join_words(words: &[Word]) -> String {
     while i < toks.len() {
         let eq = |a: &str, b: &str| a.eq_ignore_ascii_case(b);
         let starts_word = |t: &str, w: &str| {
-            t.len() >= w.len()
-                && t[..w.len()].eq_ignore_ascii_case(w)
+            t.get(..w.len()).is_some_and(|head| head.eq_ignore_ascii_case(w))
                 && !t[w.len()..].starts_with(|c: char| c.is_alphanumeric() || c == '_')
         };
         if i + 2 < toks.len() && eq(toks[i], "pres") && eq(toks[i + 1], "cript") && starts_word(toks[i + 2], "ive") {
@@ -552,6 +551,9 @@ mod tests {
     fn joins_subword_splits() {
         let s = build_sentences(vec![w(0., 1., "pres"), w(1., 2., "cript"), w(2., 3., "ive"), w(3., 4., ".")]);
         assert_eq!(s[0].text, "prescriptive.");
+        // Multi-byte text after a known prefix must not be sliced mid-character.
+        let s = build_sentences(vec![w(0., 1., "enable"), w(1., 2., "中文"), w(2., 3., "pres"), w(3., 4., "cript"), w(4., 5., "é文")]);
+        assert_eq!(s[0].text, "enable 中文 pres cript é文");
     }
 
     #[test]

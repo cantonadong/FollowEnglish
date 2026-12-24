@@ -2,9 +2,7 @@
 /target/
 /dist/
 /frontend/dist/
-/backend/dist/
 /FollowEnglish.exe
-/launcher/rsrc*.syso
 
 # dependencies
 node_modules/
@@ -14,10 +12,9 @@ node_modules/
 
 # runtime data (per-video state, caches)
 /data/
-/backend/uploads/*
-!/backend/uploads/.gitkeep
-/backend/processed/*
-!/backend/processed/.gitkeep
+# former Node backend folder: still holds the user's videos and caches
+/backend/
+/launcher/
 
 # local env / OS files
 .env
