@@ -100,18 +100,26 @@ fn run(mut child: Child, cancel: Option<&Cancel>) -> Result<(), String> {
     }
 }
 
-pub fn probe(video: &Path) -> Result<serde_json::Value, String> {
-    let out = command("ffprobe")?
-        .args(["-v", "error", "-show_entries"])
-        .arg("format=format_name,duration:stream=index,codec_type,codec_name,pix_fmt:stream_disposition=attached_pic")
-        .args(["-of", "json"])
+/// Runs ffprobe on `video` and returns its JSON output.
+fn ffprobe(args: &[&str], video: &Path) -> Result<serde_json::Value, String> {
+    let child = command("ffprobe")?
+        .args(["-v", "error", "-of", "json"])
+        .args(args)
         .arg(video)
-        .output()
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
         .map_err(|e| format!("ffprobe 运行失败：{e}"))?;
+    crate::win::kill_with_us(&child);
+    let out = child.wait_with_output().map_err(|e| format!("ffprobe 运行失败：{e}"))?;
     if !out.status.success() {
         return Err(format!("无法读取视频：{}", String::from_utf8_lossy(&out.stderr).trim()));
     }
     serde_json::from_slice(&out.stdout).map_err(|e| format!("ffprobe 输出无效：{e}"))
+}
+
+pub fn probe(video: &Path) -> Result<serde_json::Value, String> {
+    ffprobe(&["-show_entries", "format=format_name,duration:stream=index,codec_type,codec_name,pix_fmt:stream_disposition=attached_pic"], video)
 }
 
 /// Runs ffmpeg with `args` applied to `input`, reporting 0-100 percent.
@@ -159,12 +167,8 @@ pub fn embedded(video: &Path) -> Result<Option<PathBuf>, String> {
             return Ok(Some(p));
         }
     }
-    let out = command("ffprobe")?
-        .args(["-v", "error", "-select_streams", "s", "-show_entries", "stream=index,codec_name:stream_tags=language", "-of", "json"])
-        .arg(video)
-        .output()
-        .map_err(|e| format!("ffprobe 运行失败：{e}"))?;
-    let json: serde_json::Value = serde_json::from_slice(&out.stdout).unwrap_or_default();
+    // A failure must not be remembered as "no subtitles".
+    let json = ffprobe(&["-select_streams", "s", "-show_entries", "stream=index,codec_name:stream_tags=language"], video)?;
     let supported = ["webvtt", "subrip", "ass", "ssa", "mov_text", "text"];
     let streams: Vec<&serde_json::Value> = json["streams"]
         .as_array()
